@@ -1,0 +1,8 @@
+{
+  "name": "Swayam Voice AI & Whiteboard",
+  "description": "An interactive voice AI experience with a 3D orb and a whiteboard that visualizes your conversation with AI-generated images.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "prompt": ""
+}
