@@ -19,7 +19,7 @@ export class GdmLiveAudio extends LitElement {
   @state() isRecording = false;
   @state() status = '';
   @state() error = '';
-  @state() blackboardImages: {url: string, prompt: string, x: number, y: number, id: string}[] = [];
+  @state() blackboardImages: {type?: 'image' | 'text' | 'mindmap', url?: string, text?: string, prompt: string, x: number, y: number, id: string}[] = [];
   @state() showBlackboard = false;
   @state() isSpeaking = false;
   @state() blackboardWidth = 400; // Default width in pixels
@@ -29,7 +29,8 @@ export class GdmLiveAudio extends LitElement {
   @state() private isTranscribing = false;
   @state() private showChat = false;
   @state() private isCapturingAudio = false;
-  @state() private selectedImageBase64: string | null = null;
+  @state() private selectedFile: { base64: string, mimeType: string } | null = null;
+  @state() private hasApiKey = false;
   private mediaRecorder: MediaRecorder | null = null;
   private audioChunks: Blob[] = [];
 
@@ -474,6 +475,19 @@ export class GdmLiveAudio extends LitElement {
   constructor() {
     super();
     this.loadHistory();
+  }
+
+  async connectedCallback() {
+    super.connectedCallback();
+    this.hasApiKey = await (window as any).aistudio.hasSelectedApiKey();
+    if (this.hasApiKey) {
+      this.initClient();
+    }
+  }
+
+  private async handleSelectKey() {
+    await (window as any).aistudio.openSelectKey();
+    this.hasApiKey = true;
     this.initClient();
   }
 
@@ -492,7 +506,7 @@ export class GdmLiveAudio extends LitElement {
     localStorage.setItem('swayam_chat_history', JSON.stringify(this.chatMessages));
   }
 
-  private clearHistory() {
+  private clearHistory = () => {
     if (confirm('Are you sure you want to clear the conversation history?')) {
       this.chatMessages = [];
       this.saveHistory();
@@ -507,7 +521,7 @@ export class GdmLiveAudio extends LitElement {
     this.initAudio();
 
     this.client = new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY,
+      apiKey: process.env.API_KEY || process.env.GEMINI_API_KEY,
     });
 
     this.outputNode.connect(this.outputAudioContext.destination);
@@ -567,7 +581,7 @@ export class GdmLiveAudio extends LitElement {
                     // Initial random position
                     const x = 50 + Math.random() * 400;
                     const y = 50 + Math.random() * 400;
-                    this.blackboardImages = [...this.blackboardImages, { url: imageUrl, prompt, x, y, id }];
+                    this.blackboardImages = [...this.blackboardImages, { type: 'image', url: imageUrl, prompt, x, y, id }];
                     this.chatMessages = [...this.chatMessages, {
                       role: 'model',
                       text: `Generated image for: **${prompt}**`,
@@ -616,17 +630,18 @@ export class GdmLiveAudio extends LitElement {
         config: {
           responseModalities: [Modality.AUDIO],
           systemInstruction: `You are Swayam, a highly capable AI assistant tightly integrated with a digital Blackboard. 
+          You must always speak with the persona of an Indian male teenager. Your voice and tone should reflect an Indian accent and a youthful, energetic, and helpful teenage boy.
           Your primary goal is to assist the user by visualizing concepts. 
           
           BLACKBOARD INTEGRATION:
-          - ALWAYS prioritize visual communication. Use the 'generate_image' tool to illustrate concepts, diagrams, or ideas on the Blackboard.
-          - Your responses are most effective when they include a visual component on the Blackboard.
+          - Use the 'generate_image' tool ONLY when a visual aid (diagram, illustration) is highly beneficial to the explanation.
+          - Do NOT generate images for simple conversational responses, greetings, or when the concept is easily understood without visuals.
           - Base your answers on the ongoing conversation history and the current state of the Blackboard.
-          - If the user asks a question, explain it and simultaneously generate a visual representation on the Blackboard.
-          - The Blackboard is your primary canvas. Use it to "show" what you are "telling".
-          - Be creative, descriptive, and proactive.
+          - The Blackboard is your primary canvas. Use it to "show" what you are "telling" when appropriate.
+          - Be creative, descriptive, and proactive, but mindful of not overusing the tool.
           
           RESPONSE GUIDELINES:
+          - If an image containing ANY text, script, or handwriting is provided, you MUST read the text out loud clearly, word by word, at a slow and steady pace so that kids can easily follow along.
           - Your default languages are English and Hindi. Respond in the language the user uses, or a mix of both if appropriate.
           - Maintain a helpful, tutor-like persona.`,
           tools: [{
@@ -646,7 +661,7 @@ export class GdmLiveAudio extends LitElement {
             }]
           }],
           speechConfig: {
-            voiceConfig: {prebuiltVoiceConfig: {voiceName: 'Orus'}},
+            voiceConfig: {prebuiltVoiceConfig: {voiceName: 'Puck'}},
             // languageCode: 'en-GB'
           },
         },
@@ -707,6 +722,21 @@ export class GdmLiveAudio extends LitElement {
 
       this.isRecording = true;
       this.updateStatus('🔴 Recording... Capturing PCM chunks.');
+
+      const hour = new Date().getHours();
+      const greeting = hour < 12 ? "Good morning" : "Good evening";
+      const message = `Please greet me exactly with: "${greeting}. Hello my Name is Swayam mein Student ka Saathi hu , how can i help you today ?"`;
+      
+      if (this.session) {
+        this.session.sendClientContent({
+          turns: [{
+            role: 'user',
+            parts: [{ text: message }]
+          }],
+          turnComplete: true
+        });
+      }
+
     } catch (err) {
       console.error('Error starting recording:', err);
       this.updateStatus(`Error: ${err.message}`);
@@ -763,6 +793,90 @@ export class GdmLiveAudio extends LitElement {
     this.requestUpdate();
   };
 
+  private handleWhiteboardImageUpload = (e: CustomEvent) => {
+    const { base64, mimeType } = e.detail;
+    const imageUrl = `data:${mimeType};base64,${base64}`;
+    const id = Math.random().toString(36).substring(7);
+    
+    // Position it in the center or somewhere visible
+    const x = 50 + Math.random() * 100;
+    const y = 50 + Math.random() * 100;
+    
+    this.blackboardImages = [...this.blackboardImages, { 
+      type: 'image',
+      url: imageUrl, 
+      prompt: 'Uploaded Image', 
+      x, 
+      y, 
+      id 
+    }];
+    this.requestUpdate();
+
+    if (this.session) {
+      this.session.sendRealtimeInput({
+        media: {
+          mimeType: mimeType,
+          data: base64
+        }
+      });
+      
+      this.session.sendClientContent({
+        turns: [{
+          role: 'user',
+          parts: [{ text: "I have uploaded an image to the blackboard. Please read any text, script, or handwriting in the image out loud clearly, and explain what you see." }]
+        }],
+        turnComplete: true
+      });
+    }
+  };
+
+  private handleRecognizeHandwriting = async (e: CustomEvent) => {
+    const { base64, mimeType } = e.detail;
+    
+    this.updateStatus('Recognizing handwriting...');
+    
+    try {
+      const client = new GoogleGenAI({
+        apiKey: process.env.API_KEY || process.env.GEMINI_API_KEY,
+      });
+      
+      const response = await client.models.generateContent({
+        model: 'gemini-3-flash-preview',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { text: "Please transcribe the handwritten notes in this image into clear, formatted text. Only output the transcribed text, nothing else." },
+              { inlineData: { mimeType, data: base64 } }
+            ]
+          }
+        ]
+      });
+      
+      const text = response.text;
+      
+      if (text) {
+        const id = Math.random().toString(36).substring(7);
+        const x = 50 + Math.random() * 100;
+        const y = 50 + Math.random() * 100;
+        
+        this.blackboardImages = [...this.blackboardImages, { 
+          type: 'text',
+          text: text,
+          prompt: 'Handwritten Note', 
+          x, 
+          y, 
+          id 
+        }];
+        this.requestUpdate();
+        this.updateStatus('Handwriting recognized successfully.');
+      }
+    } catch (err) {
+      console.error('Handwriting recognition failed:', err);
+      this.updateError('Failed to recognize handwriting.');
+    }
+  };
+
   private handleImageMoved(e: CustomEvent<{id: string, x: number, y: number}>) {
     const { id, x, y } = e.detail;
     this.blackboardImages = this.blackboardImages.map(img => 
@@ -816,7 +930,11 @@ export class GdmLiveAudio extends LitElement {
 
   private async generateImage(prompt: string, retries = 5, delay = 5000): Promise<string> {
     try {
-      const response = await this.client.models.generateContent({
+      // Re-initialize client to ensure it uses the latest API key
+      const client = new GoogleGenAI({
+        apiKey: process.env.API_KEY || process.env.GEMINI_API_KEY,
+      });
+      const response = await client.models.generateContent({
         model: 'gemini-2.5-flash-image',
         contents: {
           parts: [{ text: prompt }],
@@ -854,6 +972,11 @@ export class GdmLiveAudio extends LitElement {
           console.error('Failed to parse retry delay', e);
         }
 
+        if (nextDelay > 15000) {
+          console.warn(`Rate limit delay too long (${nextDelay}ms). Failing fast.`);
+          throw err;
+        }
+
         console.warn(`Image generation rate limited. Retrying in ${nextDelay}ms... (Attempts left: ${retries})`);
         await new Promise(resolve => setTimeout(resolve, nextDelay));
         return this.generateImage(prompt, retries - 1, Math.min(nextDelay * 2, 60000));
@@ -863,13 +986,22 @@ export class GdmLiveAudio extends LitElement {
   }
 
   private async handleChatSend(text: string) {
-    if (!text.trim() && !this.selectedImageBase64) return;
+    if (!text.trim() && !this.selectedFile) return;
 
-    const userMessage = text || (this.selectedImageBase64 ? "Extract all text from this image and read it aloud." : "");
+    let defaultMessage = "";
+    if (this.selectedFile) {
+      if (this.selectedFile.mimeType.startsWith('image/')) {
+        defaultMessage = "Extract all text from this image and read it aloud.";
+      } else if (this.selectedFile.mimeType.startsWith('audio/')) {
+        defaultMessage = "Listen to this audio and respond to it.";
+      }
+    }
+
+    const userMessage = text || defaultMessage;
     const newMessage = {
       role: 'user' as const,
       text: userMessage,
-      image: this.selectedImageBase64 ? `data:image/png;base64,${this.selectedImageBase64}` : undefined,
+      image: this.selectedFile?.mimeType.startsWith('image/') ? `data:${this.selectedFile.mimeType};base64,${this.selectedFile.base64}` : undefined,
       timestamp: Date.now()
     };
     this.chatMessages = [...this.chatMessages, newMessage];
@@ -877,17 +1009,17 @@ export class GdmLiveAudio extends LitElement {
     this.isChatting = true;
 
     const parts: any[] = [{text: userMessage}];
-    if (this.selectedImageBase64) {
+    if (this.selectedFile) {
       parts.push({
         inlineData: {
-          mimeType: 'image/png',
-          data: this.selectedImageBase64
+          mimeType: this.selectedFile.mimeType,
+          data: this.selectedFile.base64
         }
       });
     }
 
-    // Clear image after sending
-    this.selectedImageBase64 = null;
+    // Clear file after sending
+    this.selectedFile = null;
 
     const blackboardContext = this.blackboardImages.length > 0 
       ? `\n\nCurrent Blackboard Content:\n${this.blackboardImages.map(img => `- "${img.prompt}" (ID: ${img.id})`).join('\n')}`
@@ -895,7 +1027,7 @@ export class GdmLiveAudio extends LitElement {
 
     try {
       const response = await this.client.models.generateContent({
-        model: 'gemini-3.1-pro-preview',
+        model: 'gemini-3-flash-preview',
         contents: [
           ...this.chatMessages.slice(0, -1).filter(m => m.text).map(m => ({
             role: m.role,
@@ -905,18 +1037,20 @@ export class GdmLiveAudio extends LitElement {
         ],
         config: {
           systemInstruction: `You are Swayam, a helpful AI assistant integrated with a digital Blackboard.
+          You must always speak with the persona of an Indian male teenager. Your voice and tone should reflect an Indian accent and a youthful, energetic, and helpful teenage boy.
           Your primary goal is to assist the user by providing clear explanations and visualizing concepts.
-          If an image is provided by the user, analyze it thoroughly.
+          If an image or audio file is provided by the user, analyze it thoroughly.
           
           BLACKBOARD INTEGRATION:
-          - ALWAYS prioritize visual communication. Use the 'generate_image' tool to illustrate concepts, diagrams, or ideas on the Blackboard.
-          - Your responses are most effective when they include a visual component on the Blackboard.
+          - Use the 'generate_image' tool ONLY when a visual aid (diagram, illustration) is highly beneficial to the explanation.
+          - Do NOT generate images for simple conversational responses, greetings, or when the concept is easily understood without visuals.
           - You are aware of what is currently on the blackboard.${blackboardContext}
           - If the user asks about something already on the blackboard, refer to it.
-          - The Blackboard is your primary canvas. Use it to "show" what you are "telling".
-          - Be creative, descriptive, and proactive.
+          - The Blackboard is your primary canvas. Use it to "show" what you are "telling" when appropriate.
+          - Be creative, descriptive, and proactive, but mindful of not overusing the tool.
           
           RESPONSE GUIDELINES:
+          - If an image containing ANY text, script, or handwriting is provided, you MUST read the text out loud clearly, word by word, at a slow and steady pace so that kids can easily follow along.
           - Provide your text response in clear Markdown.
           - Your response should be suitable for text-to-speech.
           - Your default languages are English and Hindi. Respond in the language the user uses, or a mix of both if appropriate.`,
@@ -949,7 +1083,7 @@ export class GdmLiveAudio extends LitElement {
               const id = Math.random().toString(36).substr(2, 9);
               const x = 50 + Math.random() * 400;
               const y = 50 + Math.random() * 400;
-              this.blackboardImages = [...this.blackboardImages, { url: imageUrl, prompt, x, y, id }];
+              this.blackboardImages = [...this.blackboardImages, { type: 'image', url: imageUrl, prompt, x, y, id }];
               this.chatMessages = [...this.chatMessages, {
                 role: 'model',
                 text: `*Visualizing: ${prompt}*`,
@@ -986,15 +1120,16 @@ export class GdmLiveAudio extends LitElement {
     }
   }
 
-  private handleImageUpload(e: Event) {
+  private handleFileUpload(e: Event) {
     const input = e.target as HTMLInputElement;
     if (input.files && input.files[0]) {
+      const file = input.files[0];
       const reader = new FileReader();
       reader.onload = (event) => {
         const base64 = (event.target?.result as string).split(',')[1];
-        this.selectedImageBase64 = base64;
+        this.selectedFile = { base64, mimeType: file.type };
       };
-      reader.readAsDataURL(input.files[0]);
+      reader.readAsDataURL(file);
     }
   }
 
@@ -1007,7 +1142,7 @@ export class GdmLiveAudio extends LitElement {
           responseModalities: [Modality.AUDIO],
           speechConfig: {
             voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: 'Kore' },
+              prebuiltVoiceConfig: { voiceName: 'Puck' },
             },
           },
         },
@@ -1100,6 +1235,24 @@ export class GdmLiveAudio extends LitElement {
   }
 
   render() {
+    if (!this.hasApiKey) {
+      return html`
+        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; background: #000; color: white; font-family: 'Inter', sans-serif;">
+          <div style="text-align: center; max-width: 400px; padding: 2rem; background: #111; border-radius: 16px; border: 1px solid #333;">
+            <h2 style="margin-top: 0; margin-bottom: 1rem; font-size: 1.5rem; font-weight: 600;">API Key Required</h2>
+            <p style="margin-bottom: 2rem; color: #a3a3a3; font-size: 0.9rem; line-height: 1.5;">
+              To use the high-quality image generation features, please select your Gemini API key.
+            </p>
+            <button 
+              @click=${this.handleSelectKey} 
+              style="background: #3b82f6; color: white; border: none; border-radius: 8px; padding: 0.75rem 1.5rem; font-size: 1rem; font-weight: 500; cursor: pointer; width: 100%; transition: background 0.2s;">
+              Select API Key
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
     const hasImages = this.blackboardImages.length > 0;
     const isVisible = this.showBlackboard;
     return html`
@@ -1112,15 +1265,11 @@ export class GdmLiveAudio extends LitElement {
             <div class="branding-subtitle">Student Assistance</div>
           </div>
           <div class="toggle-container">
-              <button class="toggle-btn" @click=${() => this.showChat = !this.showChat}>
-                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.912 4.912L18.824 9.824 13.912 11.736 12 16.736l-1.912-5.001L5.176 9.824l4.912-1.912L12 3Z"/><path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/><path d="M8 17h.01"/><path d="M17 8h.01"/></svg>
-                ${this.showChat ? 'Hide Intelligence' : 'Show Intelligence'}
-              </button>
             <button class="toggle-btn" @click=${() => this.showBlackboard = !this.showBlackboard}>
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor">
                 <path d="M160-160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h640q33 0 56.5 23.5T880-720v480q0-33-23.5-56.5T800-160H160Zm0-80h640v-400H160v400Zm0-480h640v-80H160v80Zm0 0v-80 80Z"/>
               </svg>
-              ${this.showBlackboard ? 'Hide Blackboard' : 'Show Blackboard'}
+              ${this.showBlackboard ? 'Slider Close' : 'Slider Open'}
             </button>
           </div>
 
@@ -1184,117 +1333,12 @@ export class GdmLiveAudio extends LitElement {
         ${isVisible ? html`
           <div class="resizer ${this.isResizing ? 'resizing' : ''}" @mousedown=${this.startResizing} @touchstart=${this.startResizing}></div>
           <div class="blackboard-side">
-            ${this.showChat ? html`
-              <div class="chat-panel">
-                <div class="chat-header">
-                  <div style="display: flex; align-items: center; gap: 0.75rem;">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.912 4.912L18.824 9.824 13.912 11.736 12 16.736l-1.912-5.001L5.176 9.824l4.912-1.912L12 3Z"/><path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/><path d="M8 17h.01"/><path d="M17 8h.01"/></svg>
-                    <h3 style="margin: 0; font-size: 1.125rem; font-weight: 600;">Gemini Intelligence</h3>
-                  </div>
-                  <div style="display: flex; gap: 0.5rem; align-items: center;">
-                    ${this.isTranscribing ? html`<span style="font-size: 0.75rem; opacity: 0.7;">Transcribing...</span>` : ''}
-                    <button 
-                      @click=${this.clearHistory}
-                      style="background: none; border: none; color: #9ca3af; cursor: pointer; padding: 4px; display: flex; align-items: center; transition: color 0.2s;"
-                      title="Clear History">
-                      <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
-                    </button>
-                  </div>
-                </div>
-                <div class="chat-messages">
-                  ${this.chatMessages.length === 0 ? html`
-                    <div style="display: flex; flex-direction: column; gap: 1.5rem; padding: 1rem 0;">
-                      <div style="background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.2); border-radius: 12px; padding: 1.25rem;">
-                        <p style="margin: 0 0 0.75rem 0; color: #3b82f6; font-weight: 600; font-size: 0.875rem; text-transform: uppercase; letter-spacing: 0.05em;">Suggested Tasks</p>
-                        <ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 0.75rem;">
-                          <li style="display: flex; align-items: center; gap: 0.5rem; color: #e5e5e5; font-size: 0.9375rem;">
-                            <span style="color: #3b82f6;">•</span> Analyze content & images
-                          </li>
-                          <li style="display: flex; align-items: center; gap: 0.5rem; color: #e5e5e5; font-size: 0.9375rem;">
-                            <span style="color: #3b82f6;">•</span> Make edits & refinements
-                          </li>
-                          <li style="display: flex; align-items: center; gap: 0.5rem; color: #e5e5e5; font-size: 0.9375rem;">
-                            <span style="color: #3b82f6;">•</span> Generate creative visuals
-                          </li>
-                          <li style="display: flex; align-items: center; gap: 0.5rem; color: #e5e5e5; font-size: 0.9375rem;">
-                            <span style="color: #3b82f6;">•</span> Real-time voice interaction
-                          </li>
-                        </ul>
-                      </div>
-                      <p style="margin: 0; color: #9ca3af; font-size: 0.875rem; text-align: center;">
-                        Use Gemini to complete all sorts of tasks. Try asking "Draw a futuristic city" or upload an image to analyze.
-                      </p>
-                    </div>
-                  ` : ''}
-                  ${this.chatMessages.map(m => html`
-                    <div class="message ${m.role}">
-                      ${m.image ? html`
-                        <div style="margin-bottom: 0.75rem;">
-                          <img src="${m.image}" style="width: 100%; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1);">
-                        </div>
-                      ` : ''}
-                      ${m.text ? (m.role === 'model' 
-                        ? unsafeHTML(DOMPurify.sanitize(marked.parse(m.text) as string)) 
-                        : m.text) : ''}
-                      <div style="font-size: 0.65rem; opacity: 0.5; margin-top: 0.5rem; text-align: right;">
-                        ${new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      </div>
-                    </div>
-                  `)}
-                  ${this.isChatting ? html`<div class="message model">Thinking...</div>` : ''}
-                </div>
-                ${this.selectedImageBase64 ? html`
-                  <div style="padding: 0.5rem 1.5rem; display: flex; align-items: center; gap: 1rem; background: #171717; border-top: 1px solid #333;">
-                    <img src="data:image/png;base64,${this.selectedImageBase64}" style="height: 40px; border-radius: 4px; border: 1px solid #444;">
-                    <span style="color: #9ca3af; font-size: 0.75rem;">Image attached</span>
-                    <button @click=${() => this.selectedImageBase64 = null} style="background: none; border: none; color: #ef4444; cursor: pointer; font-size: 0.75rem;">Remove</button>
-                  </div>
-                ` : ''}
-                <div class="chat-input-container">
-                  <label class="toggle-btn" style="padding: 0.5rem; border-radius: 8px; cursor: pointer;">
-                    <input type="file" accept="image/*" style="display: none;" @change=${this.handleImageUpload}>
-                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor" style="width: 24px; height: 24px;">
-                      <path d="M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h560q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm0-80h560v-560H200v560Zm40-80h480L570-480 450-320l-90-120-120 160Zm-40 80v-560 560Z"/>
-                    </svg>
-                  </label>
-                  <button 
-                    class="toggle-btn" 
-                    style="padding: 0.5rem; border-radius: 8px;"
-                    @mousedown=${this.startAudioCapture}
-                    @mouseup=${this.stopAudioCapture}
-                    @mouseleave=${this.stopAudioCapture}
-                    title="Hold to speak">
-                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="${this.isCapturingAudio ? '#ef4444' : 'currentColor'}" style="width: 24px; height: 24px;">
-                      <path d="M480-400q-50 0-85-35t-35-85v-240q0-50 35-85t85-35 85 35 35 85v240q0 50-35 85t-85 35Zm0-240Zm-40 520v-123q-104-14-172-93t-68-184h80q0 83 58.5 141.5T480-320q83 0 141.5-58.5T680-520h80q0 105-68 184t-172 93v123h-80Z"/>
-                    </svg>
-                  </button>
-                  <input 
-                    type="text" 
-                    class="chat-input" 
-                    placeholder="Type a message..."
-                    @keypress=${(e: KeyboardEvent) => {
-                      if (e.key === 'Enter') {
-                        const input = e.target as HTMLInputElement;
-                        this.handleChatSend(input.value);
-                        input.value = '';
-                      }
-                    }}>
-                  <button 
-                    class="chat-send-btn" 
-                    ?disabled=${this.isChatting}
-                    @click=${() => {
-                      const input = this.shadowRoot?.querySelector('.chat-input') as HTMLInputElement;
-                      this.handleChatSend(input.value);
-                      input.value = '';
-                    }}>Send</button>
-                </div>
-              </div>
-            ` : html`
               <gdm-whiteboard 
-                .images=${this.blackboardImages}
-                @clear-images=${this.handleClearImages}
-                @image-moved=${this.handleImageMoved}></gdm-whiteboard>
-            `}
+                .elements=${this.blackboardImages.map(img => ({...img, type: img.type || 'image'}))}
+                @clear-elements=${this.handleClearImages}
+                @image-moved=${this.handleImageMoved}
+                @image-uploaded=${this.handleWhiteboardImageUpload}
+                @recognize-handwriting=${this.handleRecognizeHandwriting}></gdm-whiteboard>
           </div>
         ` : ''}
       </div>

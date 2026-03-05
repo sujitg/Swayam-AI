@@ -15,6 +15,7 @@
     "dompurify": "^3.3.1",
     "lit": "^3.3.0",
     "marked": "^17.0.3",
+    "mermaid": "^11.12.3",
     "three": "^0.176.0"
   },
   "devDependencies": {
